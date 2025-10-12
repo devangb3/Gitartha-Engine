@@ -14,20 +14,6 @@ type MLClient struct {
 	httpClient *http.Client
 }
 
-type SearchResult struct {
-	VerseID string  `json:"verse_id"`
-	Score   float64 `json:"score"`
-}
-
-type SearchRequest struct {
-	Query string `json:"query"`
-	Limit int    `json:"limit"`
-}
-
-type SearchResponse struct {
-	Results []SearchResult `json:"results"`
-}
-
 type EmbedRequest struct {
 	Text string `json:"text"`
 }

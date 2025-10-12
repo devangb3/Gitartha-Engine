@@ -206,32 +206,19 @@ func (h *handler) semanticSearch(c *gin.Context) {
 		return
 	}
 
-	// 2. Perform vector similarity search in PostgreSQL
+	// 2. Perform vector similarity search with JOIN (returns complete verse data + scores)
 	results, err := h.store.SemanticSearch(c.Request.Context(), embedding, limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "semantic search failed"})
 		return
 	}
 
-	// 3. Extract verse IDs
-	verseIDs := make([]string, len(results))
-	for i, r := range results {
-		verseIDs[i] = r.VerseID
-	}
-
-	// 4. Fetch full verses from DB
-	verses, err := h.store.GetVersesByIDs(c.Request.Context(), verseIDs)
-	if err != nil {
-		h.internalError(c, err)
-		return
-	}
-
-	// 5. Combine verses with similarity scores
-	enrichedResults := make([]map[string]interface{}, len(verses))
-	for i, verse := range verses {
+	// 3. Format results
+	enrichedResults := make([]map[string]interface{}, len(results))
+	for i, result := range results {
 		enrichedResults[i] = map[string]interface{}{
-			"verse":            verse,
-			"similarity_score": results[i].Score,
+			"verse":            result.Verse,
+			"similarity_score": result.Score,
 		}
 	}
 

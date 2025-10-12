@@ -41,6 +41,12 @@ type Verse struct {
 	Hindi           string `json:"hindi"`
 }
 
+type VerseWithScore struct {
+	Verse Verse
+	Score float64
+}
+
+
 func (s *Store) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }
@@ -244,12 +250,8 @@ func (s *Store) GetVersesByIDs(ctx context.Context, ids []string) ([]Verse, erro
 	return verses, nil
 }
 
-type SemanticSearchResult struct {
-	VerseID string
-	Score   float64
-}
 
-func (s *Store) SemanticSearch(ctx context.Context, embedding []float32, limit int) ([]SemanticSearchResult, error) {
+func (s *Store) SemanticSearch(ctx context.Context, embedding []float32, limit int) ([]VerseWithScore, error) {
 	if limit <= 0 {
 		limit = 5
 	} else if limit > 20 {
@@ -259,9 +261,14 @@ func (s *Store) SemanticSearch(ctx context.Context, embedding []float32, limit i
 	vec := pgvector.NewVector(embedding)
 
 	query := `
-		SELECT verse_id::text, 1 - (embedding <=> $1) as similarity_score
-		FROM verse_embeddings
-		ORDER BY embedding <=> $1
+		SELECT 
+			v.id, v.chapter_id, v.verse_number,
+			COALESCE(v.sanskrit, ''), COALESCE(v.transliteration, ''),
+			COALESCE(v.english, ''), COALESCE(v.hindi, ''),
+			1 - (ve.embedding <=> $1) as similarity_score
+		FROM verse_embeddings ve
+		JOIN verses v ON ve.verse_id = v.id
+		ORDER BY ve.embedding <=> $1
 		LIMIT $2`
 
 	rows, err := s.db.QueryContext(ctx, query, vec, limit)
@@ -270,10 +277,19 @@ func (s *Store) SemanticSearch(ctx context.Context, embedding []float32, limit i
 	}
 	defer rows.Close()
 
-	var results []SemanticSearchResult
+	var results []VerseWithScore
 	for rows.Next() {
-		var result SemanticSearchResult
-		if err := rows.Scan(&result.VerseID, &result.Score); err != nil {
+		var result VerseWithScore
+		if err := rows.Scan(
+			&result.Verse.ID,
+			&result.Verse.ChapterID,
+			&result.Verse.VerseNumber,
+			&result.Verse.Sanskrit,
+			&result.Verse.Transliteration,
+			&result.Verse.English,
+			&result.Verse.Hindi,
+			&result.Score,
+		); err != nil {
 			return nil, fmt.Errorf("scan search result: %w", err)
 		}
 		results = append(results, result)

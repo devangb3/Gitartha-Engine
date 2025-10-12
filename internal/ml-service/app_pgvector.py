@@ -1,9 +1,3 @@
-#!/usr/bin/env python3
-"""
-Lightweight FastAPI service for semantic search using PostgreSQL pgvector.
-No JSON files, no fallbacks - pure PostgreSQL vector storage.
-"""
-
 import os
 from typing import List
 import psycopg2
