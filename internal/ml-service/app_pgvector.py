@@ -6,11 +6,12 @@ No JSON files, no fallbacks - pure PostgreSQL vector storage.
 
 import os
 from typing import List
-
 import psycopg2
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer
+from dotenv import load_dotenv
+
 
 app = FastAPI(title="Gitartha ML Service (pgvector)", version="2.0.0")
 
