@@ -35,3 +35,5 @@ go.work.sum
 # .vscode/
 documentation.md
 .vscode/
+.cursor/
+documentation_markdown/

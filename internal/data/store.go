@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/lib/pq"
+	"github.com/pgvector/pgvector-go"
 )
 
 type Store struct {
@@ -207,4 +210,78 @@ func (s *Store) listVersesByChapter(ctx context.Context, chapterID int) ([]Verse
 	}
 
 	return verses, nil
+}
+
+func (s *Store) GetVersesByIDs(ctx context.Context, ids []string) ([]Verse, error) {
+	if len(ids) == 0 {
+		return []Verse{}, nil
+	}
+
+	query := `SELECT id, chapter_id, verse_number, COALESCE(sanskrit, ''), COALESCE(transliteration, ''), COALESCE(english, ''), COALESCE(hindi, '')
+		FROM verses
+		WHERE id = ANY($1)
+		ORDER BY chapter_id, verse_number`
+
+	rows, err := s.db.QueryContext(ctx, query, pq.Array(ids))
+	if err != nil {
+		return nil, fmt.Errorf("query verses by ids: %w", err)
+	}
+	defer rows.Close()
+
+	var verses []Verse
+	for rows.Next() {
+		var verse Verse
+		if err := rows.Scan(&verse.ID, &verse.ChapterID, &verse.VerseNumber, &verse.Sanskrit, &verse.Transliteration, &verse.English, &verse.Hindi); err != nil {
+			return nil, fmt.Errorf("scan verse: %w", err)
+		}
+		verses = append(verses, verse)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate verses: %w", err)
+	}
+
+	return verses, nil
+}
+
+type SemanticSearchResult struct {
+	VerseID string
+	Score   float64
+}
+
+func (s *Store) SemanticSearch(ctx context.Context, embedding []float32, limit int) ([]SemanticSearchResult, error) {
+	if limit <= 0 {
+		limit = 5
+	} else if limit > 20 {
+		limit = 20
+	}
+
+	vec := pgvector.NewVector(embedding)
+
+	query := `
+		SELECT verse_id::text, 1 - (embedding <=> $1) as similarity_score
+		FROM verse_embeddings
+		ORDER BY embedding <=> $1
+		LIMIT $2`
+
+	rows, err := s.db.QueryContext(ctx, query, vec, limit)
+	if err != nil {
+		return nil, fmt.Errorf("semantic search query: %w", err)
+	}
+	defer rows.Close()
+
+	var results []SemanticSearchResult
+	for rows.Next() {
+		var result SemanticSearchResult
+		if err := rows.Scan(&result.VerseID, &result.Score); err != nil {
+			return nil, fmt.Errorf("scan search result: %w", err)
+		}
+		results = append(results, result)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate search results: %w", err)
+	}
+
+	return results, nil
 }

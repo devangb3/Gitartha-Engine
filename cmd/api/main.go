@@ -14,6 +14,7 @@ import (
 	"github.com/devang/Gitartha-Engine/internal/data"
 	"github.com/devang/Gitartha-Engine/internal/db"
 	apirouter "github.com/devang/Gitartha-Engine/internal/http"
+	"github.com/devang/Gitartha-Engine/internal/search"
 )
 
 func main() {
@@ -27,7 +28,9 @@ func main() {
 
 	store := data.NewStore(dbConn)
 
-	router := apirouter.NewRouter(store)
+	mlClient := search.NewMLClient(cfg.MLServiceURL)
+
+	router := apirouter.NewRouter(store, mlClient)
 
 	srv := &nethttp.Server{
 		Addr:    fmt.Sprintf(":%s", cfg.Port),

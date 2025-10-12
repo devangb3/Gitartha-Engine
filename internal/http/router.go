@@ -13,13 +13,14 @@ import (
 	ginSwagger "github.com/swaggo/gin-swagger"
 
 	"github.com/devang/Gitartha-Engine/internal/data"
+	"github.com/devang/Gitartha-Engine/internal/search"
 )
 
-func NewRouter(store *data.Store) *gin.Engine {
+func NewRouter(store *data.Store, mlClient *search.MLClient) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
-	h := &handler{store: store}
+	h := &handler{store: store, mlClient: mlClient}
 
 	r.GET("/healthz", h.health)
 
@@ -30,6 +31,7 @@ func NewRouter(store *data.Store) *gin.Engine {
 		v1.GET("/chapters/:chapter/verses", h.listChapterVerses)
 		v1.GET("/chapters/:chapter/verses/:verse", h.getVerse)
 		v1.GET("/search", h.searchVerses)
+		v1.GET("/semantic-search", h.semanticSearch)
 		v1.GET("/random", h.randomVerse)
 	}
 
@@ -42,7 +44,8 @@ func NewRouter(store *data.Store) *gin.Engine {
 }
 
 type handler struct {
-	store *data.Store
+	store    *data.Store
+	mlClient *search.MLClient
 }
 
 func (h *handler) health(c *gin.Context) {
@@ -180,6 +183,59 @@ func (h *handler) handleDataError(c *gin.Context, err error) {
 
 func (h *handler) internalError(c *gin.Context, err error) {
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+}
+
+func (h *handler) semanticSearch(c *gin.Context) {
+	query := c.Query("query")
+	if len(query) < 3 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "query must be at least 3 characters"})
+		return
+	}
+
+	limitParam := c.DefaultQuery("limit", "5")
+	limit, err := strconv.Atoi(limitParam)
+	if err != nil || limit < 1 || limit > 20 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 20"})
+		return
+	}
+
+	// 1. Generate embedding for the query using ML service
+	embedding, err := h.mlClient.GenerateEmbedding(c.Request.Context(), query)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "embedding generation failed"})
+		return
+	}
+
+	// 2. Perform vector similarity search in PostgreSQL
+	results, err := h.store.SemanticSearch(c.Request.Context(), embedding, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "semantic search failed"})
+		return
+	}
+
+	// 3. Extract verse IDs
+	verseIDs := make([]string, len(results))
+	for i, r := range results {
+		verseIDs[i] = r.VerseID
+	}
+
+	// 4. Fetch full verses from DB
+	verses, err := h.store.GetVersesByIDs(c.Request.Context(), verseIDs)
+	if err != nil {
+		h.internalError(c, err)
+		return
+	}
+
+	// 5. Combine verses with similarity scores
+	enrichedResults := make([]map[string]interface{}, len(verses))
+	for i, verse := range verses {
+		enrichedResults[i] = map[string]interface{}{
+			"verse":            verse,
+			"similarity_score": results[i].Score,
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"results": enrichedResults})
 }
 
 func parsePositiveInt(value string) (int, error) {
