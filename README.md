@@ -170,4 +170,8 @@ scripts              # Embedding generation scripts
 - Consider pure Go implementation with ONNX runtime
 ---
 
+### Acknowledgements
+
+Special thanks to [JDhruv14](https://huggingface.co/JDhruv14) for providing the [JDhruv14/Bhagavad-Gita_Dataset](https://huggingface.co/datasets/JDhruv14/Bhagavad-Gita_Dataset), which serves as the foundational dataset for this project.
+
 Questions or issues? Open an issue in the GitHub repository or add to the docs.
