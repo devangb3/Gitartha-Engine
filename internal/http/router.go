@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -182,6 +183,7 @@ func (h *handler) handleDataError(c *gin.Context, err error) {
 }
 
 func (h *handler) internalError(c *gin.Context, err error) {
+	log.Printf("internal error: %v", err)
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 }
 
