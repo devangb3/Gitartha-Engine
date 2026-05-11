@@ -1,4 +1,4 @@
-.PHONY: run ingest tidy lint test migrate-up migrate-down
+.PHONY: run ingest tidy lint test vet migrate-up migrate-down eval-retrieval load-test
 
 run:
 	go run ./cmd/api
@@ -20,3 +20,12 @@ lint:
 
 test:
 	go test ./...
+
+vet:
+	go vet ./...
+
+eval-retrieval:
+	python3 eval/run_retrieval_eval.py --base-url http://localhost:8186 --endpoint /api/v1/hybrid-search --k 5
+
+load-test:
+	python3 benchmarks/load_test.py --base-url http://localhost:8186 --endpoint /api/v1/hybrid-search --requests 100 --concurrency 8

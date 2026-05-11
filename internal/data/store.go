@@ -46,6 +46,15 @@ type VerseWithScore struct {
 	Score float64
 }
 
+type SearchHit struct {
+	Verse         Verse    `json:"verse"`
+	Source        string   `json:"source"`
+	HybridScore   float64  `json:"hybrid_score"`
+	KeywordRank   *int     `json:"keyword_rank,omitempty"`
+	SemanticRank  *int     `json:"semantic_rank,omitempty"`
+	KeywordScore  *float64 `json:"keyword_score,omitempty"`
+	SemanticScore *float64 `json:"semantic_score,omitempty"`
+}
 
 func (s *Store) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
@@ -250,7 +259,6 @@ func (s *Store) GetVersesByIDs(ctx context.Context, ids []string) ([]Verse, erro
 	return verses, nil
 }
 
-
 func (s *Store) SemanticSearch(ctx context.Context, embedding []float32, limit int) ([]VerseWithScore, error) {
 	if limit <= 0 {
 		limit = 5
@@ -297,6 +305,150 @@ func (s *Store) SemanticSearch(ctx context.Context, embedding []float32, limit i
 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate search results: %w", err)
+	}
+
+	return results, nil
+}
+
+func (s *Store) HybridSearch(ctx context.Context, queryText, lang string, embedding []float32, limit int, keywordWeight, semanticWeight float64) ([]SearchHit, error) {
+	if limit <= 0 {
+		limit = 10
+	} else if limit > 50 {
+		limit = 50
+	}
+
+	column := "english"
+	if lang == "hi" {
+		column = "hindi"
+	}
+
+	candidateLimit := limit * 4
+	if candidateLimit < 20 {
+		candidateLimit = 20
+	} else if candidateLimit > 200 {
+		candidateLimit = 200
+	}
+
+	vec := pgvector.NewVector(embedding)
+	tsVector := fmt.Sprintf("to_tsvector('simple', COALESCE(v.%s, ''))", column)
+	tsQuery := "plainto_tsquery('simple', $1)"
+
+	stmt := fmt.Sprintf(`
+		WITH keyword AS (
+			SELECT
+				v.id,
+				row_number() OVER (
+					ORDER BY %s DESC, v.chapter_id, v.verse_number
+				) AS keyword_rank,
+				ts_rank_cd(%s, %s) AS keyword_score
+			FROM verses v
+			WHERE %s @@ %s
+				OR v.%s ILIKE ('%%' || $1 || '%%')
+			ORDER BY keyword_score DESC, v.chapter_id, v.verse_number
+			LIMIT $2
+		),
+		semantic AS (
+			SELECT
+				v.id,
+				row_number() OVER (ORDER BY ve.embedding <=> $4) AS semantic_rank,
+				1 - (ve.embedding <=> $4) AS semantic_score
+			FROM verse_embeddings ve
+			JOIN verses v ON ve.verse_id = v.id
+			ORDER BY ve.embedding <=> $4
+			LIMIT $2
+		),
+		merged AS (
+			SELECT
+				COALESCE(k.id, s.id) AS id,
+				k.keyword_rank,
+				s.semantic_rank,
+				k.keyword_score,
+				s.semantic_score,
+				COALESCE($5::float8 / (60 + k.keyword_rank)::float8, 0)
+					+ COALESCE($6::float8 / (60 + s.semantic_rank)::float8, 0) AS hybrid_score
+			FROM keyword k
+			FULL OUTER JOIN semantic s USING (id)
+		)
+		SELECT
+			v.id, v.chapter_id, v.verse_number,
+			COALESCE(v.sanskrit, ''), COALESCE(v.transliteration, ''),
+			COALESCE(v.english, ''), COALESCE(v.hindi, ''),
+			CASE
+				WHEN m.keyword_rank IS NOT NULL AND m.semantic_rank IS NOT NULL THEN 'hybrid'
+				WHEN m.keyword_rank IS NOT NULL THEN 'keyword'
+				ELSE 'semantic'
+			END AS source,
+			m.hybrid_score,
+			m.keyword_rank,
+			m.semantic_rank,
+			m.keyword_score,
+			m.semantic_score
+		FROM merged m
+		JOIN verses v ON v.id = m.id
+		ORDER BY m.hybrid_score DESC, v.chapter_id, v.verse_number
+		LIMIT $3`,
+		fmt.Sprintf("ts_rank_cd(%s, %s)", tsVector, tsQuery),
+		tsVector,
+		tsQuery,
+		tsVector,
+		tsQuery,
+		column,
+	)
+
+	rows, err := s.db.QueryContext(ctx, stmt, queryText, candidateLimit, limit, vec, keywordWeight, semanticWeight)
+	if err != nil {
+		return nil, fmt.Errorf("hybrid search query: %w", err)
+	}
+	defer rows.Close()
+
+	var results []SearchHit
+	for rows.Next() {
+		var hit SearchHit
+		var keywordRank sql.NullInt64
+		var semanticRank sql.NullInt64
+		var keywordScore sql.NullFloat64
+		var semanticScore sql.NullFloat64
+
+		if err := rows.Scan(
+			&hit.Verse.ID,
+			&hit.Verse.ChapterID,
+			&hit.Verse.VerseNumber,
+			&hit.Verse.Sanskrit,
+			&hit.Verse.Transliteration,
+			&hit.Verse.English,
+			&hit.Verse.Hindi,
+			&hit.Source,
+			&hit.HybridScore,
+			&keywordRank,
+			&semanticRank,
+			&keywordScore,
+			&semanticScore,
+		); err != nil {
+			return nil, fmt.Errorf("scan hybrid result: %w", err)
+		}
+
+		if keywordRank.Valid {
+			rank := int(keywordRank.Int64)
+			hit.KeywordRank = &rank
+		}
+		if semanticRank.Valid {
+			rank := int(semanticRank.Int64)
+			hit.SemanticRank = &rank
+		}
+		if keywordScore.Valid {
+			score := keywordScore.Float64
+			hit.KeywordScore = &score
+		}
+		if semanticScore.Valid {
+			score := semanticScore.Float64
+			hit.SemanticScore = &score
+		}
+
+		results = append(results, hit)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate hybrid results: %w", err)
 	}
 
 	return results, nil

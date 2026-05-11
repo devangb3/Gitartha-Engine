@@ -1,0 +1,14 @@
+{"id":"opening_battlefield","query":"what did dhritarashtra ask sanjaya on the battlefield","expected":[{"chapter":1,"verse":1}],"category":"narrative"}
+{"id":"right_to_work","query":"you have a right to perform your duty but not to the fruits","expected":[{"chapter":2,"verse":47}],"category":"karma_yoga"}
+{"id":"equanimity","query":"be equal in success and failure","expected":[{"chapter":2,"verse":48}],"category":"karma_yoga"}
+{"id":"attachment_sequence","query":"thinking about sense objects creates attachment","expected":[{"chapter":2,"verse":62},{"chapter":2,"verse":63}],"category":"psychology"}
+{"id":"selfless_action","query":"perform prescribed duty without attachment","expected":[{"chapter":3,"verse":19}],"category":"karma_yoga"}
+{"id":"divine_descent","query":"when righteousness declines and unrighteousness rises I manifest myself","expected":[{"chapter":4,"verse":7}],"category":"avatar"}
+{"id":"protect_righteous","query":"protect the good and destroy evil","expected":[{"chapter":4,"verse":8}],"category":"avatar"}
+{"id":"four_orders","query":"four divisions of society were created by qualities and work","expected":[{"chapter":4,"verse":13}],"category":"social_order"}
+{"id":"self_uplift","query":"let a person lift himself by his own self","expected":[{"chapter":6,"verse":5}],"category":"discipline"}
+{"id":"restless_mind","query":"the mind is restless turbulent strong and obstinate","expected":[{"chapter":6,"verse":34}],"category":"meditation"}
+{"id":"yoga_kshema","query":"I carry what they lack and preserve what they have","expected":[{"chapter":9,"verse":22}],"category":"devotion"}
+{"id":"self_in_heart","query":"I am the self seated in the hearts of all beings","expected":[{"chapter":10,"verse":20}],"category":"divine_manifestation"}
+{"id":"time_destroyer","query":"I am time the destroyer of worlds","expected":[{"chapter":11,"verse":32}],"category":"universal_form"}
+{"id":"surrender","query":"abandon all varieties of dharma and surrender unto me","expected":[{"chapter":18,"verse":66}],"category":"devotion"}

@@ -210,6 +210,131 @@ paths:
       summary: Search Verses
       tags:
       - Search
+  /api/v1/semantic-search:
+    get:
+      description: Search verses by pgvector semantic similarity
+      parameters:
+      - description: Search query (minimum 3 characters)
+        in: query
+        name: query
+        required: true
+        type: string
+      - default: 5
+        description: Maximum number of results (1-20)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: query, mode, latency_ms, and ranked results
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: 'error: invalid search parameters'
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 'error: semantic search failed'
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Semantic Search
+      tags:
+      - Search
+  /api/v1/hybrid-search:
+    get:
+      description: Search verses with reciprocal-rank fusion over keyword and vector results
+      parameters:
+      - description: Search query (minimum 3 characters)
+        in: query
+        name: query
+        required: true
+        type: string
+      - default: en
+        description: Language for keyword search (en or hi)
+        in: query
+        name: lang
+        type: string
+      - default: 10
+        description: Maximum number of results (1-50)
+        in: query
+        name: limit
+        type: integer
+      - default: 0.35
+        description: Keyword rank-fusion weight
+        in: query
+        name: keyword_weight
+        type: number
+      - default: 0.65
+        description: Semantic rank-fusion weight
+        in: query
+        name: semantic_weight
+        type: number
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: query, weights, latency_ms, and ranked results
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: 'error: invalid search parameters'
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 'error: hybrid search failed'
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Hybrid Search
+      tags:
+      - Search
+  /api/v1/ask:
+    get:
+      description: Return an extractive answer with cited verses from hybrid retrieval
+      parameters:
+      - description: Question (minimum 3 characters)
+        in: query
+        name: query
+        required: true
+        type: string
+      - default: en
+        description: Language for keyword search (en or hi)
+        in: query
+        name: lang
+        type: string
+      - default: 5
+        description: Maximum number of citations (1-10)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: query, extractive answer, latency_ms, and citations
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: 'error: invalid ask parameters'
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: 'error: ask failed'
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Extractive Ask
+      tags:
+      - Search
   /healthz:
     get:
       description: Check the health status of the API service
