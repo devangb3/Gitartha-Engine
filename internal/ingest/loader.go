@@ -19,6 +19,8 @@ type Loader struct {
 	db *sql.DB
 }
 
+var verseIDNamespace = uuid.MustParse("390b94d6-4ebc-4a7f-b88f-5b41dbcb9a39")
+
 // New creates a new Loader using the provided DB handle.
 func New(db *sql.DB) *Loader {
 	return &Loader{db: db}
@@ -98,7 +100,7 @@ func (l *Loader) LoadCSV(ctx context.Context, csvPath string) error {
 			return fmt.Errorf("insert chapter %d: %w", chapterNum, err)
 		}
 
-		verseID := uuid.New().String()
+		verseID := stableVerseID(chapterNum, verseNum)
 		if _, err := tx.ExecContext(ctx, insertVerseStmt, verseID, chapterNum, verseNum, sanskrit, transliteration, english, hindi); err != nil {
 			return fmt.Errorf("insert verse %d.%d: %w", chapterNum, verseNum, err)
 		}
@@ -128,4 +130,9 @@ func parseInt(value string) (int, error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+func stableVerseID(chapterNum, verseNum int) string {
+	name := fmt.Sprintf("bhagavad-gita:%d:%d", chapterNum, verseNum)
+	return uuid.NewSHA1(verseIDNamespace, []byte(name)).String()
 }

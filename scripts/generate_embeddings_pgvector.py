@@ -20,13 +20,14 @@ except ImportError as e:
 
 
 def main():
-    csv_path = Path("../bg.csv")
+    repo_root = Path(__file__).resolve().parents[1]
+    csv_path = Path(os.getenv("BG_CSV_PATH", repo_root / "bg.csv"))
     
     if not csv_path.exists():
-        print(f"Error: {csv_path} not found. Run from project root.")
+        print(f"Error: {csv_path} not found. Set BG_CSV_PATH or place bg.csv in the project root.")
         sys.exit(1)
     
-    load_dotenv()
+    load_dotenv(repo_root / ".env")
     db_url = os.getenv("DATABASE_URL")
     
     print("Connecting to database...")
@@ -58,7 +59,7 @@ def main():
     
     print("Reading CSV file...")
     csv_verses = []
-    with open(csv_path, 'r', encoding='utf-8') as f:
+    with csv_path.open('r', encoding='utf-8') as f:
         reader = csv.DictReader(f)
         for row in reader:
             csv_verses.append({

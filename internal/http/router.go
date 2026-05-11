@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -33,6 +34,8 @@ func NewRouter(store *data.Store, mlClient *search.MLClient) *gin.Engine {
 		v1.GET("/chapters/:chapter/verses/:verse", h.getVerse)
 		v1.GET("/search", h.searchVerses)
 		v1.GET("/semantic-search", h.semanticSearch)
+		v1.GET("/hybrid-search", h.hybridSearch)
+		v1.GET("/ask", h.ask)
 		v1.GET("/random", h.randomVerse)
 	}
 
@@ -188,34 +191,31 @@ func (h *handler) internalError(c *gin.Context, err error) {
 }
 
 func (h *handler) semanticSearch(c *gin.Context) {
-	query := c.Query("query")
+	query := strings.TrimSpace(c.Query("query"))
 	if len(query) < 3 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "query must be at least 3 characters"})
 		return
 	}
 
-	limitParam := c.DefaultQuery("limit", "5")
-	limit, err := strconv.Atoi(limitParam)
-	if err != nil || limit < 1 || limit > 20 {
+	limit, err := parseBoundedInt(c.DefaultQuery("limit", "5"), 1, 20)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 20"})
 		return
 	}
 
-	// 1. Generate embedding for the query using ML service
+	started := time.Now()
 	embedding, err := h.mlClient.GenerateEmbedding(c.Request.Context(), query)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "embedding generation failed"})
 		return
 	}
 
-	// 2. Perform vector similarity search with JOIN (returns complete verse data + scores)
 	results, err := h.store.SemanticSearch(c.Request.Context(), embedding, limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "semantic search failed"})
 		return
 	}
 
-	// 3. Format results
 	enrichedResults := make([]map[string]interface{}, len(results))
 	for i, result := range results {
 		enrichedResults[i] = map[string]interface{}{
@@ -224,7 +224,111 @@ func (h *handler) semanticSearch(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"results": enrichedResults})
+	c.JSON(http.StatusOK, gin.H{
+		"query":      query,
+		"mode":       "semantic",
+		"limit":      limit,
+		"latency_ms": elapsedMilliseconds(started),
+		"results":    enrichedResults,
+	})
+}
+
+func (h *handler) hybridSearch(c *gin.Context) {
+	query := strings.TrimSpace(c.Query("query"))
+	if len(query) < 3 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "query must be at least 3 characters"})
+		return
+	}
+
+	lang := c.DefaultQuery("lang", "en")
+	if lang != "en" && lang != "hi" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lang must be 'en' or 'hi'"})
+		return
+	}
+
+	limit, err := parseBoundedInt(c.DefaultQuery("limit", "10"), 1, 50)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 50"})
+		return
+	}
+
+	keywordWeight, semanticWeight, err := parseSearchWeights(
+		c.DefaultQuery("keyword_weight", "0.35"),
+		c.DefaultQuery("semantic_weight", "0.65"),
+	)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "weights must be numbers between 0 and 1"})
+		return
+	}
+
+	started := time.Now()
+	results, err := h.runHybridSearch(c, query, lang, limit, keywordWeight, semanticWeight)
+	if err != nil {
+		h.internalError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"query":      query,
+		"mode":       "hybrid",
+		"lang":       lang,
+		"limit":      limit,
+		"latency_ms": elapsedMilliseconds(started),
+		"weights": gin.H{
+			"keyword":  keywordWeight,
+			"semantic": semanticWeight,
+		},
+		"results": results,
+	})
+}
+
+func (h *handler) ask(c *gin.Context) {
+	query := strings.TrimSpace(c.Query("query"))
+	if len(query) < 3 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "query must be at least 3 characters"})
+		return
+	}
+
+	limit, err := parseBoundedInt(c.DefaultQuery("limit", "5"), 1, 10)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 10"})
+		return
+	}
+
+	lang := c.DefaultQuery("lang", "en")
+	if lang != "en" && lang != "hi" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lang must be 'en' or 'hi'"})
+		return
+	}
+
+	started := time.Now()
+	results, err := h.runHybridSearch(c, query, lang, limit, 0.3, 0.7)
+	if err != nil {
+		h.internalError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"query":      query,
+		"mode":       "extractive",
+		"answer":     buildExtractiveAnswer(results),
+		"latency_ms": elapsedMilliseconds(started),
+		"citations":  results,
+	})
+}
+
+func (h *handler) runHybridSearch(c *gin.Context, query, lang string, limit int, keywordWeight, semanticWeight float64) ([]data.SearchHit, error) {
+	embedding, err := h.mlClient.GenerateEmbedding(c.Request.Context(), query)
+	if err != nil {
+		return nil, fmt.Errorf("generate embedding: %w", err)
+	}
+
+	results, err := h.store.HybridSearch(c.Request.Context(), query, lang, embedding, limit, keywordWeight, semanticWeight)
+	if err != nil {
+		return nil, fmt.Errorf("hybrid search: %w", err)
+	}
+
+	return results, nil
 }
 
 func parsePositiveInt(value string) (int, error) {
@@ -236,4 +340,57 @@ func parsePositiveInt(value string) (int, error) {
 		return 0, fmt.Errorf("value must be positive")
 	}
 	return n, nil
+}
+
+func parseBoundedInt(value string, minValue, maxValue int) (int, error) {
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, err
+	}
+	if n < minValue || n > maxValue {
+		return 0, fmt.Errorf("value must be between %d and %d", minValue, maxValue)
+	}
+	return n, nil
+}
+
+func parseSearchWeights(keywordValue, semanticValue string) (float64, float64, error) {
+	keywordWeight, err := strconv.ParseFloat(keywordValue, 64)
+	if err != nil {
+		return 0, 0, err
+	}
+	semanticWeight, err := strconv.ParseFloat(semanticValue, 64)
+	if err != nil {
+		return 0, 0, err
+	}
+	if keywordWeight < 0 || keywordWeight > 1 || semanticWeight < 0 || semanticWeight > 1 {
+		return 0, 0, fmt.Errorf("weights out of range")
+	}
+
+	total := keywordWeight + semanticWeight
+	if total == 0 {
+		return 0, 0, fmt.Errorf("weights must be positive")
+	}
+
+	return keywordWeight / total, semanticWeight / total, nil
+}
+
+func buildExtractiveAnswer(results []data.SearchHit) string {
+	if len(results) == 0 {
+		return "No matching passages were found for this query."
+	}
+
+	top := results[0].Verse
+	text := top.English
+	if text == "" {
+		text = top.Hindi
+	}
+	if text == "" {
+		return fmt.Sprintf("The strongest matching passage is Bhagavad Gita %d.%d.", top.ChapterID, top.VerseNumber)
+	}
+
+	return fmt.Sprintf("The strongest matching passage is Bhagavad Gita %d.%d: %s", top.ChapterID, top.VerseNumber, text)
+}
+
+func elapsedMilliseconds(started time.Time) float64 {
+	return float64(time.Since(started).Microseconds()) / 1000
 }

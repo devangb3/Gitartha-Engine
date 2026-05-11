@@ -33,7 +33,7 @@ func Load() Config {
 		viper.SetDefault("ENV", "development")
 		viper.SetDefault("PORT", "8186")
 		viper.SetDefault("LOG_LEVEL", "info")
-		viper.SetDefault("ML_SERVICE_URL", "http://localhost:5961")
+		viper.SetDefault("ML_SERVICE_URL", "http://localhost:5001")
 
 		if err := viper.Unmarshal(&cfg); err != nil {
 			log.Fatalf("config: unable to decode into struct: %v", err)

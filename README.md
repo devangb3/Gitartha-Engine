@@ -1,13 +1,15 @@
 # Gitartha Engine
 
-Public REST API for serving Bhagavad Gita chapters and verses with English/Hindi translations and semantic search capabilities.
+Public REST API for serving Bhagavad Gita chapters and verses with English/Hindi translations, pgvector semantic search, hybrid keyword/vector retrieval, and a local retrieval evaluation harness.
 
 ## Architecture
 
 - **Go Monolith**: Handles all API logic and business operations
 - **PostgreSQL + pgvector**: Stores verses and vector embeddings for semantic search
 - **Python ML Service**: Minimal service for real-time embedding generation
-- **Semantic Search**: AI-powered verse search using vector similarity
+- **Hybrid Retrieval**: Reciprocal-rank fusion over full-text keyword search and pgvector semantic search
+- **Extractive Ask API**: Citation-first answers from retrieved verses without paid LLM calls
+- **Offline Evaluation**: Local recall@k, MRR@k, and latency reporting for retrieval quality
 
 ---
 
@@ -27,13 +29,7 @@ go mod tidy
 ## 3. Environment Configuration
 Create a `.env` file in the project root:
 ```bash
-cat <<'ENV' > .env
-DATABASE_URL=postgres://<user>:<password>@localhost:5432/gitartha?sslmode=disable
-PORT=8186
-ENV=development
-LOG_LEVEL=info
-ML_SERVICE_URL=http://localhost:5001
-ENV
+cp .env.example .env
 ```
 - The database name (`gitartha` in the example) is defined inside the `DATABASE_URL`.
 - Ensure the referenced database already exists in PostgreSQL (`createdb gitartha`).
@@ -77,13 +73,25 @@ This creates vector embeddings for all verses using the `all-MiniLM-L6-v2` model
 
 ## 6. Running the Services
 
+### Docker Compose
+For a local Postgres + pgvector, ML service, API, and frontend stack:
+```bash
+docker compose up --build
+```
+Then run migrations and ingestion from the host or an API container:
+```bash
+DATABASE_URL=postgres://gitartha:gitartha@localhost:5432/gitartha?sslmode=disable make migrate-up
+go run ./cmd/ingest --csv bg.csv
+python3 scripts/generate_embeddings_pgvector.py
+```
+
 ### Start Python ML Service
 The ML service provides embedding generation for semantic search:
 ```bash
 cd internal/ml-service
-source venv/bin/activate
+source .venv/bin/activate
 pip install -r requirements.txt
-python app_pgvector.py
+uvicorn app_pgvector:app --host 0.0.0.0 --port 5001
 ```
 The service runs on `http://localhost:5001` and provides:
 - `POST /embed` - Generate embeddings for text queries
@@ -99,6 +107,8 @@ Output example:
 [GIN-debug] GET    /healthz                  --> ... (*handler*).health
 [GIN-debug] GET    /api/v1/chapters          --> ...
 [GIN-debug] GET    /api/v1/semantic-search   --> ... (*handler*).semanticSearch
+[GIN-debug] GET    /api/v1/hybrid-search     --> ... (*handler*).hybridSearch
+[GIN-debug] GET    /api/v1/ask               --> ... (*handler*).ask
 ...
 ```
 Visit `http://localhost:8186/healthz` to confirm the service is healthy.
@@ -115,11 +125,15 @@ Visit `http://localhost:8186/healthz` to confirm the service is healthy.
 ### Semantic Search
 - `GET /api/v1/semantic-search?query=text&limit=5` — AI-powered semantic search using vector similarity.
 
+### Hybrid Search
+- `GET /api/v1/hybrid-search?query=text&limit=10&keyword_weight=0.35&semantic_weight=0.65` — Combines Postgres full-text ranking with pgvector ranking using reciprocal-rank fusion.
+- `GET /api/v1/ask?query=text&limit=5` — Returns an extractive answer and cited verses from hybrid retrieval. This endpoint does not call an external LLM.
+
 ### Interactive API Documentation
 The API includes interactive Swagger/OpenAPI documentation:
 - **Swagger UI**: Visit `http://localhost:8186/swagger/index.html` for interactive API documentation
-- **OpenAPI Spec**: `http://localhost:8186/swagger/doc.json` (JSON format)
-- **OpenAPI YAML**: `http://localhost:8186/swagger/swagger.yaml` (YAML format)
+- **OpenAPI Spec**: `http://localhost:8186/openapi/swagger.json` (JSON format)
+- **OpenAPI YAML**: `http://localhost:8186/openapi/swagger.yaml` (YAML format)
 
 Use tools like `curl`, Postman, or `httpie` to exercise the endpoints:
 ```bash
@@ -136,6 +150,19 @@ Or directly:
 go test ./...
 ```
 
+### Retrieval Evaluation
+Run the local retrieval eval after the API and ML service are available:
+```bash
+python3 eval/run_retrieval_eval.py --base-url http://localhost:8186 --endpoint /api/v1/hybrid-search --k 5 --out eval/results.json
+```
+The report includes recall@k, MRR@k, latency percentiles, and per-query returned chapter/verse pairs.
+
+### Load Test
+Run a small local endpoint load test:
+```bash
+python3 benchmarks/load_test.py --base-url http://localhost:8186 --endpoint /api/v1/hybrid-search --requests 100 --concurrency 8
+```
+
 ## 9. Project Layout (high level)
 ```
 cmd/api              # HTTP server entrypoint
@@ -148,24 +175,28 @@ internal/search      # ML client for embedding generation
 internal/ml-service  # Python ML service (embedding generation)
 migrations           # Database schema migrations (includes pgvector)
 scripts              # Embedding generation scripts
+eval                 # Retrieval eval set and scoring script
+benchmarks           # Local latency/load benchmarking scripts
 ```
 
 ## 10. Performance & Architecture
 
-### Semantic Search Flow
+### Hybrid Search Flow
 1. **User Query** → Go API receives text query
 2. **Embedding Generation** → Python ML service converts text to vector
-3. **Vector Search** → Go queries PostgreSQL pgvector for similar verses
-4. **Result Enrichment** → Go fetches full verse data and combines with similarity scores
+3. **Keyword Search** → PostgreSQL full-text search ranks exact lexical matches
+4. **Vector Search** → PostgreSQL pgvector ranks semantically similar verses
+5. **Rank Fusion** → Go merges both ranked lists with reciprocal-rank fusion
+6. **Result Enrichment** → API returns verses, ranks, scores, latency, and citations
 
 ### Performance Benefits
-- **40-50% faster** than Python-based search
 - **Direct SQL queries** using pgvector's optimized IVFFlat indexing
-- **Scalable architecture** with PostgreSQL handling vector operations
-- **Minimal Python footprint** - only used for embedding generation
+- **Measured retrieval quality** using a checked-in recall@k/MRR eval harness
+- **Measured latency** using local p50/p95/p99 load testing
+- **Minimal Python footprint** - only used for local embedding generation
+- **No paid API dependency** for search, extraction, evaluation, or load testing
 
 ## 11. Next Steps
-- Containerize (Docker Compose for API + Postgres + ML service)
 - Add query caching for frequently searched terms
 - Consider pure Go implementation with ONNX runtime
 ---
